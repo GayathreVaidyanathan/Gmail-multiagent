@@ -3,8 +3,8 @@
 # Runs the Gmail Multi-Agent System on a schedule.
 # GitHub Actions executes this on their servers — your laptop can be off.
 #
-# Schedule: runs every day at 09:00 IST (03:30 UTC)
-# Processes only emails received between 09:00–09:30 IST
+# Schedule: runs every day at 2:30 PM IST (09:00 UTC)
+# Processes only emails received between 2:30–3:00 PM IST
 #
 # Required GitHub Secrets (Settings → Secrets → Actions):
 #   GROQ_API_KEY  — from console.groq.com
@@ -16,8 +16,8 @@ name: Gmail Agent — Daily Monitor
 
 on:
   schedule:
-    # 03:30 UTC = 09:00 IST every day
-    - cron: "30 3 * * *"
+    # 09:00 UTC = 2:30 PM IST every day
+    - cron: "0 9 * * *"
 
   # Manual trigger from GitHub UI — useful for testing
   workflow_dispatch:
@@ -25,11 +25,11 @@ on:
       monitor_start:
         description: "Window start (HH:MM IST)"
         required: false
-        default: "09:00"
+        default: "14:30"
       monitor_end:
         description: "Window end (HH:MM IST)"
         required: false
-        default: "09:30"
+        default: "15:00"
 
 jobs:
   run-agent:
@@ -59,8 +59,8 @@ jobs:
           cat > .env << EOL
           GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
           AUTONOMOUS_MODE=true
-          MONITOR_START=${{ github.event.inputs.monitor_start || '09:00' }}
-          MONITOR_END=${{ github.event.inputs.monitor_end || '09:30' }}
+          MONITOR_START=${{ github.event.inputs.monitor_start || '14:30' }}
+          MONITOR_END=${{ github.event.inputs.monitor_end || '15:00' }}
           MONITOR_TZ=Asia/Kolkata
           MAX_EMAILS=20
           MARK_AS_READ=true
