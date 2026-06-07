@@ -10,6 +10,7 @@
 #   GROQ_API_KEY  — from console.groq.com
 #   GMAIL_TOKEN   — contents of your token.json (after first local run)
 #   GMAIL_CREDS   — contents of your credentials.json
+#   PA_TOKEN      — GitHub Personal Access Token (repo + workflow scope)
 
 name: Gmail Agent — Daily Monitor
 
@@ -73,7 +74,7 @@ jobs:
       # (tokens auto-refresh — we must persist the new one)
       - name: Save refreshed token
         if: always()
-        run: |
-          gh secret set GMAIL_TOKEN < token.json
         env:
           GH_TOKEN: ${{ secrets.PA_TOKEN }}
+        run: |
+          gh secret set GMAIL_TOKEN --body "$(cat token.json)" --repo ${{ github.repository }}
