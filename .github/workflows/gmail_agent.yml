@@ -3,17 +3,17 @@ name: Gmail Agent — Daily Monitor
 
 on:
   schedule:
-    - cron: "7 9 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       monitor_start:
         description: "Window start (HH:MM IST)"
         required: false
-        default: "14:37"
+        default: "16:10"
       monitor_end:
         description: "Window end (HH:MM IST)"
         required: false
-        default: "15:07"
+        default: "17:06"
 
 jobs:
   run-agent:
