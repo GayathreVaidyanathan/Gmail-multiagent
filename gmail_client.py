@@ -11,6 +11,7 @@ Time filtering:
 
 import os
 import base64
+import re
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
@@ -115,18 +116,72 @@ def _parse_email(raw_msg: dict) -> dict:
 
 
 def _extract_body(payload: dict) -> str:
-    """Recursively extracts plain text body from Gmail's MIME payload."""
+    """
+    Recursively extracts readable text from Gmail's MIME payload.
+
+    Priority order:
+      1. text/plain  — clean, no processing needed
+      2. text/html   — strip tags to get readable plain text
+      3. snippet     — last resort, short teaser only
+
+    This handles emails that are HTML-only (Reddit, Swiggy, most
+    marketing platforms) which previously returned empty bodies.
+    """
+    plain = _find_part(payload, "text/plain")
+    if plain:
+        return plain
+
+    html = _find_part(payload, "text/html")
+    if html:
+        return _strip_html(html)
+
+    # Last resort — snippet is short but better than nothing
+    return payload.get("snippet", "")
+
+
+def _find_part(payload: dict, target_mime: str) -> str:
+    """
+    Recursively walks the MIME tree looking for a specific mime type.
+    Returns decoded text if found, empty string otherwise.
+    """
     mime_type = payload.get("mimeType", "")
-    if mime_type == "text/plain":
+
+    if mime_type == target_mime:
         data = payload.get("body", {}).get("data", "")
         if data:
             return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
+
     if mime_type.startswith("multipart/"):
         for part in payload.get("parts", []):
-            text = _extract_body(part)
-            if text:
-                return text
-    return payload.get("snippet", "")
+            result = _find_part(part, target_mime)
+            if result:
+                return result
+
+    return ""
+
+
+def _strip_html(html: str) -> str:
+    """
+    Converts HTML email body to readable plain text.
+
+    Uses BeautifulSoup if available (clean output), otherwise
+    falls back to a regex approach (no extra dependency needed).
+    """
+    try:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "html.parser")
+        # Remove script and style blocks entirely
+        for tag in soup(["script", "style", "head"]):
+            tag.decompose()
+        text = soup.get_text(separator=" ")
+    except ImportError:
+        # Fallback: strip tags with regex
+        text = re.sub(r"<[^>]+>", " ", html)
+
+    # Collapse whitespace
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
 
 
 def send_reply(service, email: dict, reply_text: str) -> bool:

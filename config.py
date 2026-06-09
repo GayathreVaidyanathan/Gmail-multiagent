@@ -3,9 +3,13 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Groq settings
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-GROQ_MODEL = "llama-3.3-70b-versatile"
+# Ollama settings — runs locally, no API key needed
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+
+# Keep these for backward compatibility with other files
+GROQ_API_KEY = None
+GROQ_MODEL = OLLAMA_MODEL
 
 # Gmail settings
 MAX_EMAILS = int(os.getenv("MAX_EMAILS", 10))
@@ -24,15 +28,10 @@ GMAIL_SCOPES = [
 CREDENTIALS_FILE = "credentials.json"
 TOKEN_FILE = "token.json"
 
-# ── Autonomous mode ────────────────────────────────────────────────────────────
-# When True: agent sends replies automatically without human approval
-# When False: interactive mode — shows draft and waits for approval
+# Autonomous mode
 AUTONOMOUS_MODE = os.getenv("AUTONOMOUS_MODE", "false").lower() == "true"
 
-# ── Time window filter ─────────────────────────────────────────────────────────
-# Only process emails received during this window (24hr format, IST)
-# Leave both empty to process all unread emails (interactive mode)
-# Example: MONITOR_START=09:00  MONITOR_END=09:30
-MONITOR_START = os.getenv("MONITOR_START", "")   # e.g. "09:00"
-MONITOR_END   = os.getenv("MONITOR_END",   "")   # e.g. "09:30"
-MONITOR_TZ    = os.getenv("MONITOR_TZ", "Asia/Kolkata")  # your timezone
+# Time window filter
+MONITOR_START = os.getenv("MONITOR_START", "")
+MONITOR_END   = os.getenv("MONITOR_END",   "")
+MONITOR_TZ    = os.getenv("MONITOR_TZ", "Asia/Kolkata")

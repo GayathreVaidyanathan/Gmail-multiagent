@@ -10,8 +10,25 @@ Responsibilities:
   - Authenticate with Gmail
   - Fetch unread emails and wrap them into EmailMessage objects
   - Send replies
-  - Apply labels (read, important, spam, trash)
-  - Apply custom Gmail labels via LabelerAgent output
+  - Apply labels (read, important, custom Gmail labels)
+
+Status → Action mapping (updated):
+  "sent"              → send final_reply, mark as read
+  "summarized"        → mark as important
+  "labeled_spam"      → apply "Auto/Spam" label, mark as read
+  "labeled_promotional" → apply "Auto/Promotional" label, mark as read
+  "skipped"           → mark as read (if MARK_AS_READ is True)
+
+Why no more delete / move_to_spam?
+  Nothing is permanently removed. Spam and promotional emails are
+  moved to dedicated Gmail labels instead:
+    Auto/Spam        — confirmed spam (crowdfunding, phishing, manipulation)
+    Auto/Promotional — marketing, digests, job spam
+
+  This means:
+    - No false-positive deletions — everything is recoverable
+    - User can review Auto/Spam periodically and delete manually
+    - Full audit trail of what the pipeline processed
 
 All other agents call methods here via the Orchestrator —
 they never import gmail_client directly.
@@ -23,12 +40,15 @@ from gmail_client import (
     send_reply,
     mark_as_read,
     mark_as_important,
-    move_to_spam,
-    delete_email,
     apply_label,
 )
 from core.message_bus import EmailMessage, make_message, is_valid
 from config import MARK_AS_READ
+
+
+# Gmail label names for routed emails
+LABEL_SPAM        = "Auto/Spam"
+LABEL_PROMOTIONAL = "Auto/Promotional"
 
 
 class InboxAgent:
@@ -39,8 +59,8 @@ class InboxAgent:
         agent = InboxAgent()
         agent.connect()
         messages = agent.fetch()
-        agent.apply_label(msg)  # after LabelerAgent sets msg["label"]
-        agent.act(msg)          # after orchestrator fills msg["status"]
+        agent.apply_label(msg)   # after LabelerAgent sets msg["label"]
+        agent.act(msg)           # after orchestrator fills msg["status"]
     """
 
     def __init__(self):
@@ -56,13 +76,14 @@ class InboxAgent:
         """
         print(f"  [{self.name}] Connecting to Gmail...")
         self.service = authenticate()
+        print(f"  ✓ Authenticated with Gmail")
         print(f"  [{self.name}] Ready.")
 
     # ── Fetch ──────────────────────────────────────────────────────────────────
 
     def fetch(self) -> list[EmailMessage]:
         """
-        Fetches all unread emails and wraps each one into an EmailMessage.
+        Fetches all unread emails and wraps each into an EmailMessage.
 
         Returns:
             List of EmailMessage dicts with status="pending"
@@ -85,7 +106,7 @@ class InboxAgent:
             else:
                 print(f"  [{self.name}] Skipping malformed email: {raw.get('id', '?')}")
 
-        print(f"  [{self.name}] Wrapped {len(messages)} email(s) into messages.")
+        print(f"  ✓ Fetched {len(messages)} unread email(s)")
         return messages
 
     # ── Label ──────────────────────────────────────────────────────────────────
@@ -118,16 +139,16 @@ class InboxAgent:
         the message and set its status.
 
         Status → Action mapping:
-            "sent"       → send final_reply, mark as read
-            "summarized" → mark as important
-            "spammed"    → move to spam
-            "deleted"    → move to trash
-            "skipped"    → mark as read (if MARK_AS_READ is True)
+            "sent"                → send final_reply, mark as read
+            "summarized"          → mark as important
+            "labeled_spam"        → apply Auto/Spam label, mark as read
+            "labeled_promotional" → apply Auto/Promotional label, mark as read
+            "skipped"             → mark as read (if MARK_AS_READ is True)
         """
         if not self.service:
             raise RuntimeError(f"[{self.name}] Not connected. Call connect() first.")
 
-        status = msg.get("status", "pending")
+        status   = msg.get("status", "pending")
         email_id = msg["id"]
 
         if status == "sent":
@@ -137,13 +158,15 @@ class InboxAgent:
             mark_as_important(self.service, email_id)
             print(f"  [{self.name}] Marked as Important.")
 
-        elif status == "spammed":
-            move_to_spam(self.service, email_id)
-            print(f"  [{self.name}] Moved to Spam.")
+        elif status == "labeled_spam":
+            apply_label(self.service, email_id, LABEL_SPAM)
+            mark_as_read(self.service, email_id)
+            print(f"  [{self.name}] → Labeled: {LABEL_SPAM}")
 
-        elif status == "deleted":
-            delete_email(self.service, email_id)
-            print(f"  [{self.name}] Moved to Trash.")
+        elif status == "labeled_promotional":
+            apply_label(self.service, email_id, LABEL_PROMOTIONAL)
+            mark_as_read(self.service, email_id)
+            print(f"  [{self.name}] → Labeled: {LABEL_PROMOTIONAL}")
 
         elif status == "skipped":
             if MARK_AS_READ:

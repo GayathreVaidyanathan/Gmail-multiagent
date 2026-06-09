@@ -5,16 +5,18 @@ The brain of the multi-agent system.
 Owns the pipeline and routes each EmailMessage through the right agents.
 
 Pipeline for each email:
-  1. InboxAgent       → fetch emails, wrap into EmailMessage objects
-  2. ClassifierAgent  → classify into category
-  3. LabelerAgent     → assign platform_label + topic_label
-  4. Route by category:
-       personal_work        → ComposerAgent → InboxAgent.act()
-       academic_info        → DigestAgent   → InboxAgent.act()
-       account_notification → DigestAgent   → InboxAgent.act()
-       promotional          → InboxAgent.act() (move to spam)
-       spam                 → InboxAgent.act() (delete/trash)
-  5. InboxAgent.apply_label() × 2 — platform label + topic label
+  1. InboxAgent         → fetch emails, wrap into EmailMessage objects
+  2. PreFilterAgent     → deduplicate, clean body, detect forwards
+  3. SpamFilterAgent    → detect and route confirmed spam
+  4. ClassifierAgent    → classify into category
+  5. LabelerAgent       → assign platform_label + topic_label
+  6. Route by category:
+       personal_work        → ComposerAgent     → InboxAgent.act()
+       academic_info        → DigestAgent       → InboxAgent.act()
+       account_notification → DigestAgent       → InboxAgent.act()
+       promotional          → InboxAgent.act()  (Auto/Promotional label)
+       spam                 → InboxAgent.act()  (Auto/Spam label)
+  7. InboxAgent.apply_label() × 2 — platform label + topic label
 
 The Orchestrator is the ONLY place that imports all agents.
 Agents never import each other — they only read/write EmailMessage dicts.
@@ -22,6 +24,8 @@ Agents never import each other — they only read/write EmailMessage dicts.
 
 import time
 from agents.inbox_agent import InboxAgent
+from agents.pre_filter_agent import PreFilterAgent
+from agents.spam_filter_agent import SpamFilterAgent
 from agents.classifier_agent import ClassifierAgent
 from agents.labeler_agent import LabelerAgent
 from agents.composer_agent import ComposerAgent
@@ -43,7 +47,7 @@ class Orchestrator:
     Coordinates all agents in the correct order for each email.
 
     Instantiates all agents once at startup — they're reused across
-    all emails in a run. This avoids re-creating Groq clients repeatedly.
+    all emails in a run. This avoids re-creating Ollama clients repeatedly.
 
     Usage:
         orch = Orchestrator()
@@ -52,17 +56,19 @@ class Orchestrator:
 
     def __init__(self):
         # Instantiate all agents once — reused across all emails
-        self.inbox      = InboxAgent()
-        self.classifier = ClassifierAgent()
-        self.labeler    = LabelerAgent()
-        self.composer   = ComposerAgent()
-        self.digest     = DigestAgent()
+        self.inbox       = InboxAgent()
+        self.pre_filter  = PreFilterAgent()
+        self.spam_filter = SpamFilterAgent()
+        self.classifier  = ClassifierAgent()
+        self.labeler     = LabelerAgent()
+        self.composer    = ComposerAgent()
+        self.digest      = DigestAgent()
 
     def run(self) -> None:
         """
         Main entry point — runs the full pipeline for all unread emails.
-        Connects to Gmail, fetches emails, processes each one in sequence,
-        and prints a summary at the end.
+        Connects to Gmail, fetches emails, pre-filters, then processes
+        each one in sequence and prints a summary at the end.
         """
         self._print_banner()
 
@@ -74,13 +80,20 @@ class Orchestrator:
             print("\n  ✓ No unread emails in this window. All done!\n")
             return
 
+        # ── Step 2: Pre-filter (dedup + body clean + forward detection) ───────
+        messages = self.pre_filter.run(messages)
+
+        if not messages:
+            print("\n  ✓ All emails filtered out (duplicates). All done!\n")
+            return
+
         total = len(messages)
         print(f"\n  Found {total} email(s). Starting pipeline...\n")
         time.sleep(0.5)
 
         counts = {k: 0 for k in CATEGORY_ICONS}
 
-        # ── Step 2: Process each email ────────────────────────────────────────
+        # ── Step 3: Process each email ────────────────────────────────────────
         for index, msg in enumerate(messages, start=1):
             print(f"\n{'═' * 60}")
             print(f"  Email {index} of {total}")
@@ -88,16 +101,21 @@ class Orchestrator:
             print(f"  Subject: {msg['subject']}")
             print(f"{'═' * 60}")
 
-            # ── 2a. Classify ──────────────────────────────────────────────────
-            msg = self.classifier.run(msg)
+            # ── 3a. Spam filter — runs before classifier ───────────────────────
+            msg = self.spam_filter.run(msg)
+
+            # ── 3b. Classify — skipped if spam already detected ───────────────
+            if msg.get("category") != "spam":
+                msg = self.classifier.run(msg)
+
             category = msg["category"]
             counts[category] = counts.get(category, 0) + 1
             print(f"  Category: {CATEGORY_ICONS.get(category, category)}")
 
-            # ── 2b. Label — runs on ALL emails regardless of category ─────────
+            # ── 3c. Label — runs on ALL emails regardless of category ─────────
             msg = self.labeler.run(msg)
 
-            # ── 2c. Route to the right agent ──────────────────────────────────
+            # ── 3d. Route to the right agent ──────────────────────────────────
             if category == "personal_work":
                 msg = self.composer.run(msg, index, total)
                 # If user chose to quit, stop processing remaining emails
@@ -110,23 +128,25 @@ class Orchestrator:
                 msg = self.digest.run(msg)
 
             elif category == "promotional":
-                msg["status"] = "spammed"
-                print(f"  → Promotional — moving to spam")
+                msg["status"] = "labeled_promotional"
+                print(f"  → Promotional — moving to Auto/Promotional")
 
             elif category == "spam":
-                msg["status"] = "deleted"
-                print(f"  → Spam — deleting")
+                msg["status"] = "labeled_spam"
+                print(f"  → Spam — moving to Auto/Spam")
 
-            # ── 2d. Apply both Gmail labels ───────────────────────────────────
+            # ── 3e. Apply both Gmail labels ───────────────────────────────────
             self._apply_both_labels(msg)
 
-            # ── 2e. Perform final Gmail action ────────────────────────────────
+            # ── 3f. Perform final Gmail action ────────────────────────────────
             self.inbox.act(msg)
 
             time.sleep(0.3)
 
-        # ── Step 3: Summary ───────────────────────────────────────────────────
+        # ── Step 4: Summary ───────────────────────────────────────────────────
         self._print_summary(counts, total, total)
+
+    # ── Label helper ───────────────────────────────────────────────────────────
 
     def _apply_both_labels(self, msg: EmailMessage) -> None:
         """
@@ -147,12 +167,16 @@ class Orchestrator:
             msg["label"] = msg["topic_label"]
             self.inbox.apply_label(msg)
 
+    # ── Print helpers ──────────────────────────────────────────────────────────
+
     def _print_banner(self) -> None:
         """Prints the startup banner listing all active agents."""
         print("\n" + "═" * 60)
-        print("   Gmail Multi-Agent System  ·  Powered by Groq AI")
+        print("   Gmail Multi-Agent System  ·  Powered by Ollama AI")
         print("═" * 60)
         print("\n  Agents:")
+        print("   🧹 PreFilterAgent   — dedup, clean body, detect forwards")
+        print("   🚫 SpamFilterAgent  — crowdfunding, phishing, manipulation")
         print("   🔍 ClassifierAgent  — categorizes each email")
         print("   🏷  LabelerAgent     — platform + topic labels")
         print("   ✍  ComposerAgent    — drafts replies for personal mail")
