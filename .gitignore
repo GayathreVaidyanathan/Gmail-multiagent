@@ -1,0 +1,12 @@
+myenv/
+venv/
+.venv/
+.env
+credentials.json
+token.json
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
+.DS_Store
+Thumbs.db
